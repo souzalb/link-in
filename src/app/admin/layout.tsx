@@ -35,24 +35,22 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   ];
 
   return (
-    <div className="h-screen flex w-full relative overflow-hidden bg-background">
+    <div className="min-h-svh flex flex-col md:h-svh md:flex-row w-full relative md:overflow-hidden bg-background">
       {/* Decorative Blur Backgrounds */}
-      <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-primary/20 blur-[120px] rounded-full pointer-events-none" />
-      <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-primary/10 blur-[120px] rounded-full pointer-events-none" />
 
-      <aside className="w-72 border-r border-white/10 glass flex flex-col z-10 m-4 rounded-3xl overflow-hidden shadow-[0_8px_32px_0_rgba(0,0,0,0.3)]">
-        <div className="p-8 flex items-center gap-4">
+      <aside className="w-full md:w-64 md:shrink-0 border-b md:border-b-0 md:border-r border-white/10 bg-card flex flex-col z-10">
+        <div className="p-5 md:p-7 flex items-center gap-3">
           <div className="bg-primary p-3 rounded-2xl shadow-lg shadow-primary/30">
             <Ticket className="w-7 h-7 text-primary-foreground" />
           </div>
           <span className="font-bold text-2xl tracking-tight text-white">Link-in</span>
         </div>
         
-        <nav className="flex-1 px-4 space-y-2 mt-4">
+        <nav aria-label="Navegação administrativa" className="flex md:block md:flex-1 gap-1 px-3 pb-3 md:space-y-2 md:mt-4 overflow-x-auto">
           {navItems.map((item) => {
             const isActive = pathname.startsWith(item.href);
             return (
-              <Link key={item.href} href={item.href} className="relative block">
+              <Link key={item.href} href={item.href} aria-current={isActive ? "page" : undefined} className="relative block shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-primary">
                 {isActive && (
                   <motion.div
                     layoutId="admin-active-nav"
@@ -71,7 +69,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
           })}
         </nav>
         
-        <div className="p-4 border-t border-white/10 m-4 flex items-center justify-between gap-2">
+        <div className="px-4 py-3 border-t border-white/10 md:m-4 flex items-center justify-between gap-2">
           <Link href="/admin/profile" className="flex items-center gap-3 overflow-hidden flex-1 bg-white/5 hover:bg-white/10 transition-colors rounded-2xl p-2 -m-2">
             <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center shrink-0">
               <span className="text-primary font-bold text-sm">
@@ -93,7 +91,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         </div>
       </aside>
       
-      <main className="flex-1 p-8 overflow-y-auto z-10 relative">
+      <main className="min-w-0 flex-1 p-5 sm:p-8 lg:p-10 md:overflow-y-auto z-10 relative">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}

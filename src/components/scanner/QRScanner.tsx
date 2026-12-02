@@ -1,188 +1,109 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Html5Qrcode, Html5QrcodeScannerState } from "html5-qrcode";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { useEffect, useId, useRef, useState } from "react";
+import { Html5Qrcode, Html5QrcodeScannerState, Html5QrcodeSupportedFormats } from "html5-qrcode";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { CheckCircle2, XCircle, Camera } from "lucide-react";
+import { CheckCircle2, XCircle, Camera, Loader2, AlertTriangle } from "lucide-react";
+import { ScannerSession, type ScanResult, type ScannerSnapshot } from "./scanner-session";
 
 interface QRScannerProps {
-  onScanSuccess: (decodedText: string) => Promise<{ success: boolean; message: string }>;
+  onScanSuccess: (decodedText: string) => Promise<ScanResult>;
 }
 
 export function QRScanner({ onScanSuccess }: QRScannerProps) {
-  const [scanning, setScanning] = useState(false);
-  const [result, setResult] = useState<{ success: boolean; message: string } | null>(null);
-  const [loading, setLoading] = useState(false);
-  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const readerId = `reader-${useId().replace(/:/g, "")}`;
+  const readerRef = useRef<HTMLDivElement>(null);
+  const sessionRef = useRef<ScannerSession | null>(null);
+  const validateRef = useRef(onScanSuccess);
+  const [state, setState] = useState<ScannerSnapshot>({ phase: "idle", result: null });
 
-  const startScanning = async () => {
-    try {
-      // Always create a fresh instance to avoid state issues
-      if (scannerRef.current) {
-        try {
-          if (scannerRef.current.getState() !== Html5QrcodeScannerState.NOT_STARTED) {
-            await scannerRef.current.stop();
-          }
-        } catch (_) { }
-        scannerRef.current = null;
-      }
-      scannerRef.current = new Html5Qrcode("reader");
-
-      setResult(null);
-      setScanning(true);
-
-      await scannerRef.current.start(
-        { facingMode: "environment" },
-        {
-          fps: 10,
-          qrbox: (viewfinderWidth, viewfinderHeight) => {
-            const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
-            const boxSize = Math.floor(minEdge * 0.7);
-            return { width: boxSize, height: boxSize };
-          },
-          aspectRatio: 1.0
-        },
-        async (decodedText) => {
-          // Guard: only process one scan at a time
-          if (loading || !scannerRef.current) return;
-
-          setLoading(true);
-
-          // Stop the scanner cleanly before calling the server action
-          try {
-            if (scannerRef.current.getState() !== Html5QrcodeScannerState.NOT_STARTED) {
-              await scannerRef.current.stop();
-            }
-          } catch (_) { }
-          setScanning(false);
-
-          const response = await onScanSuccess(decodedText);
-
-          // Play sounds based on success
-          if (response.success) {
-            new Audio('/success.mp3').play().catch(() => { });
-          } else {
-            new Audio('/error.mp3').play().catch(() => { });
-          }
-
-          setResult(response);
-          setLoading(false);
-        },
-        (_errorMessage) => {
-          // Ignored per-frame parse errors (camera looking for QR)
-        }
-      );
-    } catch (err) {
-      console.error(err);
-      setResult({ success: false, message: "Não foi possível acessar a câmera." });
-      setScanning(false);
-    }
-  };
-
-  const stopScanning = async () => {
-    try {
-      if (scannerRef.current && scannerRef.current.getState() !== Html5QrcodeScannerState.NOT_STARTED) {
-        await scannerRef.current.stop();
-      }
-    } catch (_) { }
-    setScanning(false);
-  };
+  useEffect(() => { validateRef.current = onScanSuccess; }, [onScanSuccess]);
 
   useEffect(() => {
-    return () => {
-      if (scannerRef.current) {
-        try {
-          if (scannerRef.current.getState() !== Html5QrcodeScannerState.NOT_STARTED) {
-            scannerRef.current.stop().catch(() => { });
+    let cameraNumber = 0;
+    const session = new ScannerSession(() => {
+      const host = readerRef.current;
+      if (!host) throw new Error("Scanner unavailable");
+      // Isolate each camera's DOM so late cleanup cannot erase a newer session.
+      const element = document.createElement("div");
+      element.id = `${readerId}-${++cameraNumber}`;
+      element.className = "w-full";
+      host.appendChild(element);
+      const scanner = new Html5Qrcode(element.id, {
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+        verbose: false,
+      });
+      return {
+        start: async (onDecode) => { await scanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: (width, height) => {
+            const size = Math.floor(Math.min(width, height) * 0.7);
+            return { width: size, height: size };
+          }, aspectRatio: 1 },
+          onDecode,
+          () => {}, // No QR in a frame is normal, not an operational failure.
+        ); },
+        dispose: async () => {
+          const streams = Array.from(element.querySelectorAll("video"))
+            .map((video) => video.srcObject)
+            .filter((stream): stream is MediaStream => stream instanceof MediaStream);
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            if (scanner.getState() !== Html5QrcodeScannerState.NOT_STARTED) {
+              await Promise.race([
+                scanner.stop(),
+                new Promise<never>((_, reject) => {
+                  timer = setTimeout(() => reject(new Error("Camera stop timeout")), 5000);
+                }),
+              ]);
+            }
+          } finally {
+            if (timer) clearTimeout(timer);
+            streams.forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
+            try { scanner.clear(); } catch { /* The detached host is removed below. */ }
+            element.remove();
           }
-        } catch (_) { }
-      }
+        },
+      };
+    }, (text) => validateRef.current(text), setState);
+    sessionRef.current = session;
+    const onVisibilityChange = () => {
+      if (document.hidden) void session.stop();
     };
-  }, []);
+    const onPageHide = () => { void session.stop(); };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      sessionRef.current = null;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", onPageHide);
+      void session.dispose();
+    };
+  }, [readerId]);
 
-  // Simply restart from scratch for next scan
-  const resumeScanning = () => {
-    setResult(null);
-    setLoading(false);
-    startScanning();
-  };
+  const { phase, result } = state;
+  const busy = phase === "starting" || phase === "stopping" || phase === "validating";
 
   return (
-    <div className="flex flex-col items-center justify-center w-full max-w-md mx-auto space-y-4">
-      {/* #reader MUST always stay mounted so Html5Qrcode can find the element on re-init */}
-      <Card className={`w-full overflow-hidden bg-black rounded-3xl border border-white/10 relative ${result ? 'hidden' : 'block'}`}>
-        <style>
-          {`
-            #reader video {
-              object-fit: cover !important;
-              width: 100% !important;
-              height: 100% !important;
-            }
-            #reader canvas {
-              display: none !important;
-            }
-            #reader {
-              border: none !important;
-              display: flex !important;
-              align-items: center !important;
-              justify-content: center !important;
-              overflow: hidden !important;
-            }
-            #reader__scan_region {
-              background: transparent !important;
-              width: 100% !important;
-              height: 100% !important;
-            }
-            #reader__scan_region video {
-              width: 100% !important;
-              height: 100% !important;
-            }
-            #reader__dashboard {
-              display: none !important;
-            }
-          `}
-        </style>
-        <div id="reader" className="w-full aspect-square bg-black"></div>
+    <div className="relative flex w-full max-w-md flex-col items-center gap-4" aria-busy={busy}>
+      {/* Keep a measurable camera host even while a result is displayed. */}
+      <Card className={`w-full overflow-hidden rounded-3xl border-white/10 bg-black p-0 ${result ? "pointer-events-none invisible absolute left-0 top-0" : "relative"}`} aria-hidden={!!result}>
+        <div ref={readerRef} id={readerId} className="aspect-square w-full [&_video]:h-full [&_video]:w-full [&_video]:object-cover" />
       </Card>
-
-      {result && (
-        <Card className={`w-full p-8 text-center flex flex-col items-center gap-5 rounded-3xl border-0 shadow-2xl ${result.success
-          ? 'bg-green-500/10 border border-green-500/30'
-          : 'bg-red-500/10 border border-red-500/30'
-          }`}>
-          {result.success ? (
-            <CheckCircle2 className="w-24 h-24 text-green-400 animate-bounce" />
-          ) : (
-            <XCircle className="w-24 h-24 text-red-400 animate-pulse" />
-          )}
-          <h2 className={`text-3xl font-black tracking-tight ${result.success ? 'text-green-400' : 'text-red-400'
-            }`}>
-            {result.success ? "VALIDADO!" : "INVÁLIDO"}
-          </h2>
-          <p className="text-base font-medium text-zinc-300 leading-relaxed">{result.message}</p>
-          <Button
-            onClick={resumeScanning}
-            className="w-full h-14 rounded-2xl text-lg font-semibold bg-white/10 hover:bg-white/20 text-white border-0 mt-2"
-            disabled={loading}
-          >
-            {loading ? "Aguarde..." : "Escanear Próximo"}
-          </Button>
-        </Card>
-      )}
-
-      {!scanning && !result && (
-        <Button onClick={startScanning} size="lg" className="w-full h-16 rounded-2xl text-lg font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-[0_0_30px_-5px_rgba(var(--primary),0.5)]">
-          <Camera className="mr-2 h-6 w-6" /> Iniciar Scanner
-        </Button>
-      )}
-
-      {scanning && !result && (
-        <Button onClick={stopScanning} variant="destructive" size="lg" className="w-full h-14 rounded-2xl font-semibold">
-          Parar Scanner
-        </Button>
-      )}
+      <div role="status" aria-live="polite" className="w-full">
+        {busy && <p className="flex items-center justify-center gap-2 py-3 text-sm text-zinc-300"><Loader2 className="size-5 animate-spin" />{phase === "starting" ? "Iniciando câmera..." : phase === "stopping" ? "Encerrando câmera..." : "Conferindo ingresso. Aguarde a confirmação."}</p>}
+        {result && (
+          <Card className={`flex flex-col items-center gap-5 rounded-3xl p-8 text-center ${result.success ? "border-green-500/30 bg-green-500/10" : result.technical ? "border-amber-500/30 bg-amber-500/10" : "border-red-500/30 bg-red-500/10"}`}>
+            {result.success ? <CheckCircle2 className="size-20 text-green-400" /> : result.technical ? <AlertTriangle className="size-20 text-amber-400" /> : <XCircle className="size-20 text-red-400" />}
+            <h2 className="text-2xl font-bold">{result.success ? "VALIDADO!" : result.technical ? "VALIDAÇÃO NÃO CONFIRMADA" : "ENTRADA NÃO AUTORIZADA"}</h2>
+            <p className="text-base leading-relaxed text-zinc-300">{result.message}</p>
+            <Button onClick={() => void sessionRef.current?.start()} className="h-14 w-full rounded-2xl bg-white/10 text-white hover:bg-white/20">{result.technical ? "Tentar novamente" : "Escanear próximo"}</Button>
+          </Card>
+        )}
+      </div>
+      {phase === "idle" && <Button onClick={() => void sessionRef.current?.start()} className="h-14 w-full rounded-2xl"><Camera className="mr-2 size-5" />Iniciar scanner</Button>}
+      {(phase === "scanning" || phase === "starting") && <Button onClick={() => void sessionRef.current?.stop()} variant="destructive" className="h-14 w-full rounded-2xl">Parar scanner</Button>}
     </div>
   );
 }

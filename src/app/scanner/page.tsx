@@ -8,19 +8,7 @@ import { createClient } from "@/utils/supabase/client";
 
 export default function ScannerPage() {
   const handleScanSuccess = async (decodedText: string) => {
-    // Basic format validation if it's a URL or pure UUID. 
-    // Assuming the QR contains just the UUID, or a URL ending with the UUID.
-    let qrToken = decodedText;
-    try {
-      // If it's a URL, extract the last part
-      const url = new URL(decodedText);
-      const parts = url.pathname.split("/");
-      qrToken = parts[parts.length - 1];
-    } catch {
-      // If it's not a URL, assume it's the raw UUID
-    }
-
-    return await validateTicket(qrToken);
+    return await validateTicket(decodedText);
   };
 
   const handleLogout = async () => {
