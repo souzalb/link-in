@@ -5,6 +5,7 @@ import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 
 type Role = "admin" | "super_admin";
+type Organizer = { id: string; email: string; name: string; created_at: string; role: Role };
 
 async function getCallerRole() {
   const supabase = await createClient();
@@ -44,7 +45,7 @@ export async function createOrganizer(formData: FormData) {
   if (createError) {
     const isExisting =
       createError.message.toLowerCase().includes("already been registered") ||
-      (createError as any).code === "email_exists";
+      createError.code === "email_exists";
     return { error: isExisting ? "Já existe um usuário com esse e-mail." : createError.message };
   }
 
@@ -118,33 +119,52 @@ export async function deleteOrganizer(targetUserId: string) {
 
 // ─── List ─────────────────────────────────────────────────────────────────────
 
-export async function getOrganizers() {
-  const supabase = await createClient();
-  const adminClient = createAdminClient();
+export async function getOrganizers(): Promise<{
+  organizers: Organizer[]; callerRole: Role | null; error?: string;
+}> {
+  try {
+    // Authorize before using the service-role client, which bypasses RLS.
+    const caller = await getCallerRole();
+    if (!caller || !["admin", "super_admin"].includes(caller.role ?? "")) {
+      return { organizers: [], callerRole: null, error: "Entre com uma conta de organizador para visualizar esta lista." };
+    }
+    const callerRole = caller.role as Role;
+    const adminClient = createAdminClient();
+    const organizers: Organizer[] = [];
+    const pageSize = 100;
 
-  const { data: adminRoles, error } = await supabase
-    .from("user_roles")
-    .select("user_id, role")
-    .in("role", ["admin", "super_admin"]);
+    for (let offset = 0; ; offset += pageSize) {
+      const { data: roles, error } = await adminClient.from("user_roles")
+        .select("user_id, role")
+        .in("role", ["admin", "super_admin"])
+        .order("user_id")
+        .range(offset, offset + pageSize - 1);
+      if (error || !roles) throw new Error("Unable to load organizer roles");
 
-  if (error || !adminRoles) return { organizers: [], callerRole: "admin" as Role };
+      // Fetch only organizers, independently of the paginated Auth user directory.
+      // Limit concurrent requests for larger teams.
+      for (let index = 0; index < roles.length; index += 10) {
+        const batch = await Promise.all(roles.slice(index, index + 10).map(async (row) => {
+          const { data, error: userError } = await adminClient.auth.admin.getUserById(row.user_id);
+          if (userError || !data.user) throw new Error("Unable to load organizer account");
+          const user = data.user;
+          return {
+            id: user.id,
+            email: user.email ?? "",
+            name: typeof user.user_metadata?.name === "string" ? user.user_metadata.name : "",
+            created_at: user.created_at,
+            role: row.role as Role,
+          };
+        }));
+        organizers.push(...batch);
+      }
+      if (roles.length < pageSize) break;
+    }
 
-  const { data: { user: caller } } = await supabase.auth.getUser();
-  const callerRoleRow = adminRoles.find((r) => r.user_id === caller?.id);
-  const callerRole = (callerRoleRow?.role ?? "admin") as Role;
-
-  const { data: allUsers } = await adminClient.auth.admin.listUsers();
-  const roleMap = new Map(adminRoles.map((r) => [r.user_id, r.role as Role]));
-
-  const organizers = (allUsers?.users ?? [])
-    .filter((u) => roleMap.has(u.id))
-    .map((u) => ({
-      id: u.id,
-      email: u.email ?? "",
-      name: (u.user_metadata?.name as string) ?? "",
-      created_at: u.created_at,
-      role: roleMap.get(u.id) ?? "admin",
-    }));
-
-  return { organizers, callerRole };
+    organizers.sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, "pt-BR") || a.id.localeCompare(b.id));
+    return { organizers, callerRole };
+  } catch {
+    // Never present a partial or failed response as an empty, complete list.
+    return { organizers: [], callerRole: null, error: "Não foi possível carregar a lista completa de organizadores. Tente novamente." };
+  }
 }

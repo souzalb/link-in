@@ -19,21 +19,25 @@ export function SingleAllocationForm({ eventId }: { eventId: string }) {
     setError(null);
     setSuccess(null);
 
-    const formData = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const formData = new FormData(form);
     const email = formData.get("email") as string;
     const cpfPrefix = formData.get("cpfPrefix") as string;
     const additionalQuota = parseInt(formData.get("additionalQuota") as string || "1", 10);
 
-    const res = await singleAllocate(eventId, email.toLowerCase().trim(), cpfPrefix.trim(), additionalQuota);
-
-    if (res.error) {
-      setError(res.error);
-    } else {
-      setSuccess(res.message || "Convites alocados com sucesso.");
-      (e.target as HTMLFormElement).reset();
+    try {
+      const res = await singleAllocate(eventId, email.toLowerCase().trim(), cpfPrefix.trim(), additionalQuota);
+      if (res.error) {
+        setError(res.error);
+      } else {
+        setSuccess(res.message || "Convites alocados com sucesso.");
+        form.reset();
+      }
+    } catch {
+      setError("Não foi possível concluir o cadastro. Confira a conexão e tente novamente.");
+    } finally {
+      setLoading(false);
     }
-    
-    setLoading(false);
   };
 
   return (

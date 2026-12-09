@@ -20,10 +20,15 @@ export function BulkAllocationForm({ eventId }: { eventId: string }) {
     setLoading(true);
     setResult(null);
 
-    const res = await bulkAllocate(eventId, entries, quota);
-    setResult(res);
-    if (res.success) setEntries("");
-    setLoading(false);
+    try {
+      const res = await bulkAllocate(eventId, entries, quota);
+      setResult(res);
+      if (res.success) setEntries("");
+    } catch {
+      setResult({ error: "Não foi possível concluir o cadastro. Confira a conexão e tente novamente." });
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -48,7 +53,7 @@ export function BulkAllocationForm({ eventId }: { eventId: string }) {
         <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-300 text-xs">
           <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" />
           <span>
-            Cada linha deve conter o <strong>e-mail</strong> seguido de vírgula e os <strong>6 primeiros dígitos do CPF</strong> do aluno — essa será a senha de acesso dele.
+            Cada linha deve conter o <strong>e-mail</strong> seguido de vírgula e os <strong>6 primeiros dígitos do CPF</strong> do aluno — a senha inicial para contas novas. Contas existentes mantêm a senha atual; use “Acesso do aluno” para redefini-la.
             <br />
             Exemplo: <code className="opacity-80">joao.silva@uni.edu.br,123456</code>
           </span>

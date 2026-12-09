@@ -4,6 +4,8 @@ import { createClient } from "@/utils/supabase/server";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { ensureStudentAccount, studentAccountLookup } from "@/lib/auth/student-accounts";
+import { normalizeEmail } from "@/lib/auth/credentials";
 
 export async function updateEvent(eventId: string, formData: FormData) {
   const supabase = await createClient();
@@ -130,12 +132,12 @@ export async function bulkAllocate(eventId: string, emailsText: string, quota: n
 
   const maxQuota = event.estimated_graduates * (event.invites_per_student || 3);
   const currentAllocations = event.allocations || [];
-  const currentTotalQuota = currentAllocations.reduce((acc: number, alloc: any) => acc + alloc.total_quota, 0);
+  const currentTotalQuota = currentAllocations.reduce((acc: number, alloc: { total_quota: number }) => acc + alloc.total_quota, 0);
 
   // Calculate net change
   let netQuotaChange = 0;
   for (const email of emails) {
-    const existing = currentAllocations.find((a: any) => a.student_email === email);
+    const existing = currentAllocations.find((a: { student_email: string; total_quota: number; used_quota: number }) => a.student_email === email);
     if (existing) {
       if (quota < existing.used_quota) {
         return { error: `Não é possível reduzir a cota de ${email} para ${quota}, pois ele já utilizou ${existing.used_quota}.` };
@@ -153,35 +155,16 @@ export async function bulkAllocate(eventId: string, emailsText: string, quota: n
 
   let successCount = 0;
   let errorCount = 0;
+  const failures: string[] = [];
+  const lookupAccount = studentAccountLookup(adminClient);
 
   for (const { email, cpfPrefix } of entries) {
-    // 1. Try to create user with CPF prefix as password.
-    //    If user already exists, update their password to the new CPF prefix.
-    const { error: createError } = await adminClient.auth.admin.createUser({
-      email,
-      password: cpfPrefix,
-      email_confirm: true,
-    });
-
-    if (createError) {
-      const isAlreadyRegistered =
-        createError.message.toLowerCase().includes("already been registered") ||
-        (createError as any).code === "email_exists";
-
-      if (isAlreadyRegistered) {
-        // Update password so it always reflects the current CPF prefix
-        const { data: listData } = await adminClient.auth.admin.listUsers();
-        const existingUser = listData?.users?.find(u => u.email === email);
-        if (existingUser) {
-          await adminClient.auth.admin.updateUserById(existingUser.id, { password: cpfPrefix });
-        }
-      } else {
-        console.error(`Auth error for ${email}:`, createError);
-        errorCount++;
-        continue;
-      }
+    const account = await ensureStudentAccount(adminClient, email, cpfPrefix, lookupAccount);
+    if (account.error) {
+      errorCount++;
+      failures.push(`${email}: ${account.error}`);
+      continue;
     }
-
     // 2. Upsert allocation
     const { error: allocError } = await supabase
       .from("allocations")
@@ -194,6 +177,7 @@ export async function bulkAllocate(eventId: string, emailsText: string, quota: n
     if (allocError) {
       console.error(`Failed allocation for ${email}:`, allocError);
       errorCount++;
+      failures.push(`${email}: não foi possível gravar a cota. A conta pode já ter sido criada; tente novamente.`);
     } else {
       successCount++;
     }
@@ -201,7 +185,8 @@ export async function bulkAllocate(eventId: string, emailsText: string, quota: n
 
   revalidatePath(`/admin/events/${eventId}`);
   return {
-    success: true,
+    success: errorCount === 0,
+    error: errorCount > 0 ? `${successCount} aluno(s) cadastrado(s). Falhas: ${failures.join("; ")}` : undefined,
     message: `${successCount} aluno(s) cadastrado(s) com sucesso.` + (errorCount > 0 ? ` Falhas: ${errorCount}.` : "")
   };
 }
@@ -222,6 +207,7 @@ export async function deleteEvent(eventId: string) {
 }
 
 export async function singleAllocate(eventId: string, email: string, cpfPrefix: string, additionalQuota: number) {
+  email = normalizeEmail(email);
   const supabase = await createClient();
   const adminClient = createAdminClient();
 
@@ -256,7 +242,7 @@ export async function singleAllocate(eventId: string, email: string, cpfPrefix: 
 
   const maxQuota = event.estimated_graduates * (event.invites_per_student || 3);
   const currentAllocations = event.allocations || [];
-  const currentTotalQuota = currentAllocations.reduce((acc: number, alloc: any) => acc + alloc.total_quota, 0);
+  const currentTotalQuota = currentAllocations.reduce((acc: number, alloc: { total_quota: number }) => acc + alloc.total_quota, 0);
 
   const availableQuota = maxQuota - currentTotalQuota;
   if (additionalQuota > availableQuota) {
@@ -264,33 +250,11 @@ export async function singleAllocate(eventId: string, email: string, cpfPrefix: 
   }
 
   // Check if student already has an allocation
-  const existing = currentAllocations.find((a: any) => a.student_email === email);
+  const existing = currentAllocations.find((a: { student_email: string; total_quota: number; used_quota: number }) => a.student_email === email);
   const newTotalQuota = existing ? existing.total_quota + additionalQuota : additionalQuota;
 
-  // Ensure user exists
-  const { error: createError } = await adminClient.auth.admin.createUser({
-    email,
-    password: cleanCpfPrefix,
-    email_confirm: true,
-  });
-
-  if (createError) {
-    const isAlreadyRegistered =
-      createError.message.toLowerCase().includes("already been registered") ||
-      (createError as any).code === "email_exists";
-
-    if (isAlreadyRegistered) {
-      const { data: listData } = await adminClient.auth.admin.listUsers();
-      const existingUser = listData?.users?.find(u => u.email === email);
-      if (existingUser) {
-        await adminClient.auth.admin.updateUserById(existingUser.id, { password: cleanCpfPrefix });
-      }
-    } else {
-      console.error(`Auth error for ${email}:`, createError);
-      return { error: "Erro ao criar/atualizar usuário. Tente novamente." };
-    }
-  }
-
+  const account = await ensureStudentAccount(adminClient, email, cleanCpfPrefix);
+  if (account.error) return { error: account.error };
   // Upsert allocation
   const { error: allocError } = await supabase
     .from("allocations")
@@ -350,11 +314,11 @@ export async function bulkRedistribute(eventId: string, emailsText: string, quot
 
   const maxQuota = event.estimated_graduates * (event.invites_per_student || 3);
   const currentAllocations = event.allocations || [];
-  const currentTotalQuota = currentAllocations.reduce((acc: number, alloc: any) => acc + alloc.total_quota, 0);
+  const currentTotalQuota = currentAllocations.reduce((acc: number, alloc: { total_quota: number }) => acc + alloc.total_quota, 0);
 
   let netQuotaChange = 0;
   for (const email of emails) {
-    const existing = currentAllocations.find((a: any) => a.student_email === email);
+    const existing = currentAllocations.find((a: { student_email: string; total_quota: number; used_quota: number }) => a.student_email === email);
     if (existing) {
       if (quota < existing.used_quota) {
         return { error: `Não é possível reduzir a cota de ${email} para ${quota}, pois ele já utilizou ${existing.used_quota}.` };

@@ -12,11 +12,23 @@ export default async function Home() {
   }
 
   // Get user role
-  const { data: roleData } = await supabase
+  const { data: roleData, error: roleError } = await supabase
     .from("user_roles")
     .select("role")
     .eq("user_id", user.id)
-    .single();
+    .maybeSingle();
+
+  if (roleError) {
+    return (
+      <main className="mx-auto max-w-md space-y-4 p-8">
+        <h1 className="text-xl font-semibold">Não foi possível carregar seu acesso</h1>
+        <p role="alert">Seu login foi realizado, mas houve uma falha ao consultar seu perfil. Tente novamente.</p>
+        {/* A full reload retries the failed profile query instead of reusing the route cache. */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+        <a href="/" className="underline">Tentar novamente</a>
+      </main>
+    );
+  }
 
   const role = roleData?.role;
 

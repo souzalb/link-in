@@ -1,10 +1,11 @@
 import { createClient } from "@/utils/supabase/server";
-import { notFound } from "next/navigation";
+
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { buttonVariants } from "@/components/ui/button";
 import { BulkAllocationForm } from "./BulkAllocationForm";
 import { BulkRedistributionForm } from "./BulkRedistributionForm";
 import { SingleAllocationForm } from "./SingleAllocationForm";
+import { StudentAccessForm } from "./StudentAccessForm";
 import Link from "next/link";
 import { ArrowLeft, Ticket, Users, Calendar, MapPin, CheckCircle, Pencil, UserPlus } from "lucide-react";
 
@@ -50,12 +51,12 @@ export default async function ManageEventPage({ params }: { params: Promise<{ id
   }
 
   // Calculate stats safely
-  const totalAllocatedQuota = (event.allocations || []).reduce((sum: number, alloc: any) => sum + alloc.total_quota, 0);
-  const totalIssuedTickets = (event.allocations || []).reduce((sum: number, alloc: any) => sum + alloc.used_quota, 0);
+  const totalAllocatedQuota = (event.allocations || []).reduce((sum: number, alloc: { total_quota: number; used_quota: number }) => sum + alloc.total_quota, 0);
+  const totalIssuedTickets = (event.allocations || []).reduce((sum: number, alloc: { total_quota: number; used_quota: number }) => sum + alloc.used_quota, 0);
   
   const invitesMultiplier = event.invites_per_student || 3;
   const maxEventQuota = event.estimated_graduates * invitesMultiplier;
-  const totalCheckedIn = (event.tickets || []).filter((t: any) => t.status === 'checked_in').length;
+  const totalCheckedIn = (event.tickets || []).filter((t: { status: string }) => t.status === 'checked_in').length;
 
   const issuePercentage = totalAllocatedQuota > 0 ? Math.round((totalIssuedTickets / totalAllocatedQuota) * 100) : 0;
 
@@ -112,7 +113,7 @@ export default async function ManageEventPage({ params }: { params: Promise<{ id
                 <Users className="w-5 h-5 text-primary" /> Cadastramento em Massa
               </CardTitle>
               <CardDescription className="text-zinc-400">
-                Cadastre alunos e atribua cotas instantaneamente. Eles podem acessar com seus e-mails e a senha padrão: <strong>linkin_default_2026</strong>.
+                Novos alunos acessam com o e-mail e os 6 primeiros dígitos do CPF informados no cadastro. Contas existentes mantêm a senha atual.
               </CardDescription>
             </CardHeader>
             <CardContent className="p-6">
@@ -145,7 +146,15 @@ export default async function ManageEventPage({ params }: { params: Promise<{ id
             </CardHeader>
             <CardContent className="p-6">
               <SingleAllocationForm eventId={event.id} />
+              <p className="mt-3 text-xs text-zinc-400">O prefixo do CPF define a senha apenas para contas novas. Alunos já cadastrados mantêm a senha atual.</p>
             </CardContent>
+          </Card>
+          <Card className="glass rounded-3xl border-white/10">
+            <CardHeader>
+              <CardTitle className="text-xl text-white">Acesso do aluno</CardTitle>
+              <CardDescription>Redefina a senha de um aluno vinculado a este evento.</CardDescription>
+            </CardHeader>
+            <CardContent><StudentAccessForm eventId={event.id} /></CardContent>
           </Card>
         </div>
 

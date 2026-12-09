@@ -261,6 +261,9 @@ export function OrganizersClient({ organizers: initial, callerRole }: {
       </div>
 
       {/* List */}
+      <p className="text-sm text-zinc-400" aria-live="polite">
+        {organizers.length} {organizers.length === 1 ? "organizador cadastrado" : "organizadores cadastrados"}
+      </p>
       <Card className="glass border-0 rounded-[2rem] overflow-hidden p-0">
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">

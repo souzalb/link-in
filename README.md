@@ -58,6 +58,31 @@ Os testes simulados não substituem essa verificação de câmera, navegador e
 políticas do banco real. O timeout de validação não cancela uma gravação que já
 chegou ao servidor, por isso não há repetição automática de check-in.
 
+## Login e acesso dos alunos
+
+- Novas contas recebem como senha inicial os seis dígitos do CPF informados pelo
+  organizador. Zeros à esquerda são preservados.
+- Recadastro e distribuição de convites mantêm a senha de contas existentes.
+  A busca dessas contas percorre todas as páginas do diretório de autenticação.
+- Para corrigir um acesso, abra **Eventos → Gerenciar evento → Acesso do aluno**,
+  informe o e-mail cadastrado no evento, a nova senha e sua confirmação. A senha
+  vale para todos os eventos da conta. Informe-a ao aluno por um canal privado;
+  não há envio automático de senha.
+- A redefinição exige perfil `admin` ou `super_admin`, vínculo do aluno com o evento
+  e uma conta sem privilégios de organizador ou scanner. Uma falha na atualização
+  é exibida ao administrador, sem mensagem de sucesso.
+- O login normaliza o e-mail, preserva a senha digitada e diferencia credenciais
+  inválidas, limite de tentativas e e-mail não confirmado.
+
+Execute `npm run test:auth` para os testes de cadastro, autenticação, redefinição,
+permissões, paginação e preservação de cookies. Os testes usam serviços simulados
+e não alteram senhas reais.
+
+Para auditar diferenças de maiúsculas/espaços nos vínculos antigos, execute
+`node --env-file=.env.local scripts/normalize-student-emails.cjs`. O comando é
+somente leitura por padrão e bloqueia correções quando existem vínculos duplicados
+no mesmo evento, evitando mesclar cotas automaticamente.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

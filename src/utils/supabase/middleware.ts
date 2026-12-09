@@ -15,7 +15,7 @@ export async function updateSession(request: NextRequest) {
           return request.cookies.getAll();
         },
         setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value, options }) => request.cookies.set(name, value));
+          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
           supabaseResponse = NextResponse.next({
             request,
           });
@@ -34,20 +34,32 @@ export async function updateSession(request: NextRequest) {
 
   // Basic Route Protection
   const path = request.nextUrl.pathname;
+  const redirectWithCookies = (destination: string) => {
+    const response = NextResponse.redirect(new URL(destination, request.url));
+    supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
+    return response;
+  };
   
   // Protect admin routes
   if (path.startsWith('/admin') && !user) {
-    return NextResponse.redirect(new URL('/login', request.url));
+    return redirectWithCookies('/login');
   }
 
   // Protect student routes
   if (path.startsWith('/student') && !user) {
-    return NextResponse.redirect(new URL('/login', request.url));
+    return redirectWithCookies('/login');
   }
 
   // Protect scanner routes
   if (path.startsWith('/scanner') && !user) {
-    return NextResponse.redirect(new URL('/login', request.url));
+    return redirectWithCookies('/login');
+  }
+
+  if (user && (path.startsWith('/admin') || path.startsWith('/scanner'))) {
+    const { data: profile, error } = await supabase.from('user_roles')
+      .select('role').eq('user_id', user.id).maybeSingle();
+    const permitted = path.startsWith('/admin') ? ['admin', 'super_admin'] : ['scanner', 'admin', 'super_admin'];
+    if (error || !permitted.includes(profile?.role ?? '')) return redirectWithCookies('/');
   }
 
   return supabaseResponse;
