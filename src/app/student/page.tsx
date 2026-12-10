@@ -14,7 +14,7 @@ export default async function StudentPage() {
   const { data: initialAllocations } = await supabase
     .from("allocations")
     .select("event_id")
-    .eq("student_email", user.email);
+    .eq("student_email", user.email).is("archived_at", null);
 
   if (initialAllocations && initialAllocations.length > 0) {
     const eventIds = Array.from(new Set(initialAllocations.map(a => a.event_id)));
@@ -30,7 +30,7 @@ export default async function StudentPage() {
       id, total_quota, used_quota, retracted_quota, has_seen_welcome, has_seen_deadline_warning,
       events (id, title, date, location, message_template, rsvp_deadline_days)
     `)
-    .eq("student_email", user.email);
+    .eq("student_email", user.email).is("archived_at", null);
 
   // Fetch issued tickets
   const { data: tickets } = await supabase

@@ -97,3 +97,29 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Dashboard e gerenciamento de alunos
+
+O dashboard usa eventos, cotas e ingressos do banco para apresentar atividade
+por dia (horário de Brasília), situação dos ingressos e distribuição por evento.
+A aba Alunos reúne busca, filtros, paginação, exportação CSV, cadastro, redefinição
+de senha, ajuste de cota e exclusão global da conta.
+
+### Implantação obrigatória
+
+Antes de publicar esta versão, aplique no projeto Supabase a migração
+`supabase/migrations/20261209000000_student_management.sql` pelo fluxo de
+migrações ou pelo SQL Editor. Ela cria as funções transacionais e o campo
+`allocations.archived_at`; os novos fluxos de emissão e gestão dependem dela.
+A validação local não significa que a migração já foi aplicada no banco remoto.
+
+A exclusão remove a conta de autenticação e os vínculos ativos de todos os
+eventos, cancela ingressos ainda não utilizados e devolve a cota não consumida.
+Check-ins permanecem no histórico e continuam consumindo capacidade. A operação
+é atômica: se uma dependência impedir a remoção da conta, todas as alterações
+são desfeitas. O histórico de exclusões fica em `student_deletions`, acessível
+a administradores. A interface exige confirmação pelo e-mail do aluno.
+
+Execute `npm run test:management` para testar a migração em PostgreSQL local
+(PGlite), incluindo permissões, devolução, repetição da exclusão, rollback e
+limites de cotas. Os testes usam dados fictícios; não excluem contas reais.

@@ -50,6 +50,11 @@ function backend(options = {}) {
     }),
   };
   const session = {
+    async rpc(name, input) {
+      assert.equal(name, 'admin_set_student_allocation');
+      writes.push({ student_email: input.p_email, total_quota: input.p_quota });
+      return { data: { total_quota: input.p_quota }, error: null };
+    },
     auth: { getUser: async () => ({ data: { user: options.anonymous ? null : { id: 'caller' } } }) },
     from(table) {
       return {

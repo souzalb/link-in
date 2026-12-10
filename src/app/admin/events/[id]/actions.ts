@@ -72,6 +72,7 @@ export async function updateEvent(eventId: string, formData: FormData) {
 }
 
 export async function bulkAllocate(eventId: string, emailsText: string, quota: number) {
+  if (!Number.isSafeInteger(quota) || quota < 1) return { error: "Informe uma cota inteira maior que zero." };
   const supabase = await createClient();
   const adminClient = createAdminClient();
 
@@ -166,13 +167,9 @@ export async function bulkAllocate(eventId: string, emailsText: string, quota: n
       continue;
     }
     // 2. Upsert allocation
-    const { error: allocError } = await supabase
-      .from("allocations")
-      .upsert({
-        event_id: eventId,
-        student_email: email,
-        total_quota: quota,
-      }, { onConflict: "event_id,student_email" });
+    const { error: allocError } = await supabase.rpc("admin_set_student_allocation", {
+      p_event_id: eventId, p_email: email, p_quota: quota, p_mode: "set",
+    });
 
     if (allocError) {
       console.error(`Failed allocation for ${email}:`, allocError);
@@ -184,6 +181,8 @@ export async function bulkAllocate(eventId: string, emailsText: string, quota: n
   }
 
   revalidatePath(`/admin/events/${eventId}`);
+  revalidatePath("/admin/students");
+  revalidatePath("/admin/dashboard");
   return {
     success: errorCount === 0,
     error: errorCount > 0 ? `${successCount} aluno(s) cadastrado(s). Falhas: ${failures.join("; ")}` : undefined,
@@ -207,6 +206,7 @@ export async function deleteEvent(eventId: string) {
 }
 
 export async function singleAllocate(eventId: string, email: string, cpfPrefix: string, additionalQuota: number) {
+  if (!Number.isSafeInteger(additionalQuota) || additionalQuota < 1) return { error: "Informe uma quantidade inteira maior que zero." };
   email = normalizeEmail(email);
   const supabase = await createClient();
   const adminClient = createAdminClient();
@@ -249,20 +249,12 @@ export async function singleAllocate(eventId: string, email: string, cpfPrefix: 
     return { error: `Limite excedido! Só há ${availableQuota} convite(s) disponível(is) no evento.` };
   }
 
-  // Check if student already has an allocation
-  const existing = currentAllocations.find((a: { student_email: string; total_quota: number; used_quota: number }) => a.student_email === email);
-  const newTotalQuota = existing ? existing.total_quota + additionalQuota : additionalQuota;
-
   const account = await ensureStudentAccount(adminClient, email, cleanCpfPrefix);
   if (account.error) return { error: account.error };
   // Upsert allocation
-  const { error: allocError } = await supabase
-    .from("allocations")
-    .upsert({
-      event_id: eventId,
-      student_email: email,
-      total_quota: newTotalQuota,
-    }, { onConflict: "event_id,student_email" });
+  const { data: allocationResult, error: allocError } = await supabase.rpc("admin_set_student_allocation", {
+    p_event_id: eventId, p_email: email, p_quota: additionalQuota, p_mode: "add",
+  });
 
   if (allocError) {
     console.error(`Failed allocation for ${email}:`, allocError);
@@ -270,13 +262,16 @@ export async function singleAllocate(eventId: string, email: string, cpfPrefix: 
   }
 
   revalidatePath(`/admin/events/${eventId}`);
+  revalidatePath("/admin/students");
+  revalidatePath("/admin/dashboard");
   return {
     success: true,
-    message: `Foram adicionados ${additionalQuota} convite(s) para ${email} (Total agora: ${newTotalQuota}).`
+    message: `Foram adicionados ${additionalQuota} convite(s) para ${email} (Total agora: ${allocationResult.total_quota}).`
   };
 }
 
 export async function bulkRedistribute(eventId: string, emailsText: string, quota: number) {
+  if (!Number.isSafeInteger(quota) || quota < 0) return { error: "Informe uma cota inteira válida." };
   const supabase = await createClient();
 
   const { data: { user } } = await supabase.auth.getUser();
@@ -338,13 +333,9 @@ export async function bulkRedistribute(eventId: string, emailsText: string, quot
   let errorCount = 0;
 
   for (const email of emails) {
-    const { error: allocError } = await supabase
-      .from("allocations")
-      .upsert({
-        event_id: eventId,
-        student_email: email,
-        total_quota: quota,
-      }, { onConflict: "event_id,student_email" });
+    const { error: allocError } = await supabase.rpc("admin_set_student_allocation", {
+      p_event_id: eventId, p_email: email, p_quota: quota, p_mode: "set",
+    });
 
     if (allocError) {
       console.error(`Failed allocation for ${email}:`, allocError);
@@ -356,7 +347,8 @@ export async function bulkRedistribute(eventId: string, emailsText: string, quot
 
   revalidatePath(`/admin/events/${eventId}`);
   return {
-    success: true,
-    message: `${successCount} aluno(s) redistribuído(s) com sucesso.` + (errorCount > 0 ? ` Falhas: ${errorCount}.` : "")
+    success: errorCount === 0,
+    error: errorCount ? `${errorCount} aluno(s) não puderam ser atualizados. Confira se possuem conta e se há saldo no evento.` : undefined,
+    message: `${successCount} aluno(s) redistribuído(s) com sucesso.`
   };
 }

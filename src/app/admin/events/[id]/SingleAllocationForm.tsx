@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { PlusCircle, Loader2 } from "lucide-react";
 
-export function SingleAllocationForm({ eventId }: { eventId: string }) {
+export function SingleAllocationForm({ eventId, onSuccess }: { eventId: string; onSuccess?: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -32,6 +32,7 @@ export function SingleAllocationForm({ eventId }: { eventId: string }) {
       } else {
         setSuccess(res.message || "Convites alocados com sucesso.");
         form.reset();
+        onSuccess?.();
       }
     } catch {
       setError("Não foi possível concluir o cadastro. Confira a conexão e tente novamente.");

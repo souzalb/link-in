@@ -3,7 +3,7 @@
 import { ReactNode, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Ticket, LogOut, Calendar, Users, ShieldCheck } from "lucide-react";
+import { Ticket, LogOut, Calendar, Users, ShieldCheck, ChartNoAxesCombined } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import { motion } from "framer-motion";
 
@@ -30,7 +30,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
   const navItems = [
     { href: "/admin/events", icon: Calendar, label: "Eventos" },
-    { href: "/admin/dashboard", icon: Users, label: "Dashboard" },
+    { href: "/admin/dashboard", icon: ChartNoAxesCombined, label: "Dashboard" },
+    { href: "/admin/students", icon: Users, label: "Alunos" },
     { href: "/admin/organizers", icon: ShieldCheck, label: "Organizadores" },
   ];
 

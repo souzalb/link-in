@@ -37,8 +37,8 @@ export async function enforceEventDeadline(eventId: string) {
   // and haven't been fully retracted yet.
   const { data: allocations, error: allocError } = await supabase
     .from("allocations")
-    .select("id, total_quota, used_quota, retracted_quota")
-    .eq("event_id", eventId);
+    .select("id, total_quota, used_quota, retracted_quota, archived_at")
+    .eq("event_id", eventId).is("archived_at", null);
 
   if (allocError || !allocations) {
     console.error("Failed to fetch allocations for deadline enforcement", allocError);
@@ -60,7 +60,10 @@ export async function enforceEventDeadline(eventId: string) {
           retracted_quota: alloc.retracted_quota + unused,
           has_seen_deadline_warning: false
         })
-        .eq("id", alloc.id);
+        .eq("id", alloc.id)
+        .eq("total_quota", alloc.total_quota)
+        .eq("used_quota", alloc.used_quota)
+        .is("archived_at", null);
     }
   }
 }

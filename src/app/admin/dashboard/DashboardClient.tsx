@@ -1,318 +1,87 @@
 "use client";
 
-import { useState, useMemo } from "react";
-import { createAllocation } from "./actions";
+import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ArrowUpRight, RefreshCw, Users, Ticket, ScanLine, CalendarDays } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Users, Ticket, Search, Calendar, Filter, Plus, Download, XCircle } from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Card } from "@/components/ui/card";
+import { activitySeries, dashboardMetrics, type AdminOverview } from "@/lib/admin/types";
 
-export function DashboardClient({ events, allocations }: { events: any[]; allocations: any[] }) {
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [isDialogOpen, setIsDialogOpen] = useState(false);
+const number = (value: number) => value.toLocaleString("pt-BR");
+const colors = ["#60a5fa", "#34d399", "#f87171", "#fbbf24"];
+const labels = ["Aguardando entrada", "Entrada realizada", "Cancelados", "Pendentes"];
+const selectClass = "h-11 rounded-xl border border-white/10 bg-slate-900 px-3 text-sm text-white [color-scheme:dark]";
 
-  // Filters state
-  const [searchEmail, setSearchEmail] = useState("");
-  const [filterEvent, setFilterEvent] = useState("");
-  const [filterMonth, setFilterMonth] = useState("");
-  const [filterAvailable, setFilterAvailable] = useState(false);
-  const [filterZeroQuota, setFilterZeroQuota] = useState(false);
+export function DashboardClient({ data, loadedAt }: { data: AdminOverview; loadedAt: string }) {
+  const [event, setEvent] = useState("");
+  const [month, setMonth] = useState("");
+  const [days, setDays] = useState(30);
+  const [pending, startTransition] = useTransition();
+  const router = useRouter();
+  const metrics = useMemo(() => dashboardMetrics(data, event, month), [data, event, month]);
+  const activity = useMemo(() => activitySeries(metrics.tickets, days, loadedAt), [metrics.tickets, days, loadedAt]);
+  const checkedIn = metrics.statuses[1].count;
+  const active = metrics.statuses[0].count + checkedIn;
+  const attendance = active ? Math.round(checkedIn / active * 100) : 0;
+  const maximum = Math.max(1, ...activity.flatMap((d) => [d.created, d.checkedIn]));
+  const plot = (key: "created" | "checkedIn") => activity.map((d, i) => `${48 + i * 650 / Math.max(1, activity.length - 1)},${218 - d[key] / maximum * 180}`).join(" ");
+  const byEvent = metrics.events.map((e) => ({ ...e, capacity: e.estimated_graduates * (e.invites_per_student ?? 3),
+    allocated: metrics.allocations.filter((a) => a.event_id === e.id).reduce((sum, a) => sum + a.total_quota, 0),
+    issued: metrics.tickets.filter((t) => t.event_id === e.id && ["issued", "checked_in"].includes(t.status)).length,
+    checked: metrics.tickets.filter((t) => t.event_id === e.id && t.status === "checked_in").length,
+  }));
+  const maxEvent = Math.max(1, ...byEvent.map((e) => Math.max(e.capacity, e.allocated, e.issued)));
 
-  const handleSubmit = async (formData: FormData) => {
-    setLoading(true);
-    setError(null);
-    const result = await createAllocation(formData);
-    if (result?.error) {
-      setError(result.error);
-    } else {
-      setIsDialogOpen(false);
-    }
-    setLoading(false);
-  };
-
-  // Filtered allocations
-  const filteredAllocations = useMemo(() => {
-    return allocations.filter((alloc) => {
-      const matchEmail = alloc.student_email.toLowerCase().includes(searchEmail.toLowerCase());
-      const matchEvent = filterEvent ? alloc.event_id === filterEvent : true;
-      const matchAvailable = filterAvailable ? alloc.used_quota < alloc.total_quota : true;
-
-      let matchDate = true;
-      if (filterMonth && alloc.events?.date) {
-        const allocDate = new Date(alloc.events.date);
-        const [year, month] = filterMonth.split("-");
-        matchDate = allocDate.getFullYear() === parseInt(year) && (allocDate.getMonth() + 1) === parseInt(month);
-      }
-
-      const matchZeroQuota = filterZeroQuota ? alloc.total_quota === 0 : true;
-
-      return matchEmail && matchEvent && matchDate && matchAvailable && matchZeroQuota;
-    });
-  }, [allocations, searchEmail, filterEvent, filterMonth, filterAvailable, filterZeroQuota]);
-
-  const exportToCsv = () => {
-    const headers = ["Aluno", "Evento", "Cotas Usadas", "Cotas Totais", "Data de Criacao"];
-    const rows = filteredAllocations.map(alloc => [
-      alloc.student_email,
-      alloc.events?.title || "N/A",
-      alloc.used_quota,
-      alloc.total_quota,
-      new Date(alloc.created_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })
-    ]);
-
-    const csvContent = [
-      headers.join(","),
-      ...rows.map(e => e.join(","))
-    ].join("\n");
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", `exportacao_cotas_${new Date().getTime()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  // Metrics calculated from filtered results
-  const totalAllocations = filteredAllocations.length;
-  const totalQuota = filteredAllocations.reduce((sum, alloc) => sum + alloc.total_quota, 0);
-  const totalUsed = filteredAllocations.reduce((sum, alloc) => sum + alloc.used_quota, 0);
 
   return (
-    <div className="space-y-8 pb-12">
-      {/* Metrics Row */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <Card className="glass border-0 rounded-[2rem] overflow-hidden p-6 relative">
-          <div className="absolute -top-10 -right-10 w-32 h-32 bg-primary/20 blur-2xl rounded-full"></div>
-          <div className="flex items-center gap-4 mb-4">
-            <div className="bg-primary/20 p-3 rounded-xl text-primary">
-              <Users className="w-6 h-6" />
-            </div>
-            <p className="text-zinc-400 font-medium">Alunos Beneficiados</p>
-          </div>
-          <p className="text-4xl font-bold text-white">{totalAllocations}</p>
+    <div className="mx-auto max-w-7xl space-y-6 pb-10">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div><p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-blue-300">Visão de operação</p><h1 className="text-3xl font-semibold tracking-tight text-white">Dashboard</h1><p className="mt-2 text-sm text-slate-400">Da distribuição dos convites à chegada dos convidados.</p></div>
+        <div className="flex gap-2"><Button variant="outline" disabled={pending} onClick={() => startTransition(() => router.refresh())} className="h-11"><RefreshCw className={pending ? "animate-spin" : ""} />{pending ? "Atualizando..." : "Atualizar"}</Button><Link href="/admin/students" className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-medium text-white">Gerenciar alunos<ArrowUpRight className="size-4" /></Link></div>
+      </header>
+      <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-white/10 bg-card p-4">
+        <label className="flex min-w-52 flex-1 flex-col gap-2 text-xs text-slate-400">Evento<select value={event} onChange={(e) => setEvent(e.target.value)} className={selectClass}><option value="">Todos os eventos</option>{data.events.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}</select></label>
+        <label className="flex flex-col gap-2 text-xs text-slate-400">Mês do evento<input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className={selectClass} /></label>
+        <Button variant="ghost" onClick={() => { setEvent(""); setMonth(""); }} className="h-11">Limpar filtros</Button>
+        <p className="ml-auto text-xs text-slate-500">Atualizado às {new Date(loadedAt).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}</p>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          { title: "Alunos vinculados", value: number(metrics.students), detail: "Contagem única de alunos ativos", icon: Users },
+          { title: "Convites disponíveis", value: number(metrics.available), detail: `${number(metrics.allocated)} de ${number(metrics.capacity)} comprometidos`, icon: Ticket },
+          { title: "Ingressos válidos", value: number(active), detail: "Emitidos e entradas já realizadas", icon: CalendarDays },
+          { title: "Entradas realizadas", value: number(checkedIn), detail: `${attendance}% dos ingressos válidos`, icon: ScanLine },
+        ].map((item) => <Card key={item.title} className="gap-3 rounded-2xl border-white/10 p-5"><div className="flex items-center justify-between text-sm text-slate-400">{item.title}<item.icon className="size-5 text-blue-400" /></div><p className="text-3xl font-semibold tabular-nums text-white">{item.value}</p><p className="text-xs text-slate-500">{item.detail}</p></Card>)}
+      </div>
+      {metrics.events.length === 0 && <p role="status" className="rounded-xl border border-white/10 p-6 text-slate-400">Nenhum evento corresponde aos filtros selecionados.</p>}
+      <div className="grid gap-6 xl:grid-cols-[1.6fr_1fr]">
+        <Card className="gap-5 rounded-2xl border-white/10 p-5 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-semibold text-white">Atividade diária</h2><p className="mt-1 text-xs text-slate-400">Criação de ingressos e check-ins por dia, no horário de Brasília.</p></div><select aria-label="Período da atividade diária" className={selectClass} value={days} onChange={(e) => setDays(Number(e.target.value))}><option value={7}>Últimos 7 dias</option><option value={30}>Últimos 30 dias</option><option value={90}>Últimos 90 dias</option></select></div>
+          <div className="flex gap-5 text-xs text-slate-300"><span><span className="mr-2 inline-block size-2 rounded-full bg-blue-400" />Ingressos criados</span><span><span className="mr-2 inline-block size-2 rounded-full bg-emerald-400" />Check-ins</span></div>
+          <svg role="img" aria-label={`Atividade nos últimos ${days} dias`} viewBox="0 0 730 258" className="w-full overflow-visible">
+            {[0, 0.5, 1].map((ratio) => <g key={ratio}><line x1="48" x2="698" y1={218 - ratio * 180} y2={218 - ratio * 180} stroke="#263449" strokeDasharray="4 4" /><text x="36" y={222 - ratio * 180} fill="#94a3b8" fontSize="12" textAnchor="end">{number(Math.round(maximum * ratio))}</text></g>)}
+            <polyline points={plot("created")} fill="none" stroke={colors[0]} strokeWidth="2.5" strokeLinejoin="round" /><polyline points={plot("checkedIn")} fill="none" stroke={colors[1]} strokeWidth="2.5" strokeLinejoin="round" />
+            {activity.map((d, i) => <g key={d.day}><circle cx={48 + i * 650 / Math.max(1, activity.length - 1)} cy={218 - d.created / maximum * 180} r="3" fill={colors[0]}><title>{`${d.day}: ${d.created} criados, ${d.checkedIn} check-ins`}</title></circle>{[0, Math.floor(activity.length / 2), activity.length - 1].includes(i) && <text x={48 + i * 650 / Math.max(1, activity.length - 1)} y="246" textAnchor="middle" fill="#94a3b8" fontSize="12">{d.day.slice(8)}/{d.day.slice(5, 7)}</text>}</g>)}
+          </svg>
+          {!activity.some((d) => d.created || d.checkedIn) && <p className="text-center text-sm text-slate-500">Sem atividade neste período. Escolha um período maior para consultar o histórico.</p>}
+          <details className="text-xs text-slate-400"><summary className="cursor-pointer">Ver valores por dia</summary><div className="mt-3 max-h-56 overflow-auto"><table className="w-full text-left"><thead><tr><th>Dia</th><th>Criados</th><th>Check-ins</th></tr></thead><tbody>{activity.map((d) => <tr key={d.day}><td>{d.day.split("-").reverse().join("/")}</td><td>{d.created}</td><td>{d.checkedIn}</td></tr>)}</tbody></table></div></details>
         </Card>
-
-        <Card className="glass border-0 rounded-[2rem] overflow-hidden p-6 relative">
-          <div className="absolute -top-10 -right-10 w-32 h-32 bg-blue-500/20 blur-2xl rounded-full"></div>
-          <div className="flex items-center gap-4 mb-4">
-            <div className="bg-blue-500/20 p-3 rounded-xl text-blue-400">
-              <Ticket className="w-6 h-6" />
-            </div>
-            <p className="text-zinc-400 font-medium">Cotas Distribuídas</p>
-          </div>
-          <p className="text-4xl font-bold text-white">{totalQuota}</p>
-        </Card>
-
-        <Card className="glass border-0 rounded-[2rem] overflow-hidden p-6 relative">
-          <div className="absolute -top-10 -right-10 w-32 h-32 bg-green-500/20 blur-2xl rounded-full"></div>
-          <div className="flex items-center gap-4 mb-4">
-            <div className="bg-green-500/20 p-3 rounded-xl text-green-400">
-              <Ticket className="w-6 h-6" />
-            </div>
-            <p className="text-zinc-400 font-medium">Ingressos Emitidos</p>
-          </div>
-          <p className="text-4xl font-bold text-white">{totalUsed}</p>
+        <Card className="gap-4 rounded-2xl border-white/10 p-6">
+          <div><h2 className="font-semibold text-white">Situação dos ingressos</h2><p className="mt-1 text-xs text-slate-400">Todos os registros dos eventos selecionados.</p></div>
+          <svg role="img" aria-label={`Situação de ${metrics.tickets.length} ingressos`} viewBox="0 0 240 210" className="mx-auto w-full max-w-60">
+            <circle cx="120" cy="105" r="74" fill="none" stroke="#243047" strokeWidth="24" />
+            {metrics.statuses.map((s, i) => { const length = metrics.tickets.length ? s.count / metrics.tickets.length * 465 : 0; const offset = metrics.tickets.length ? metrics.statuses.slice(0, i).reduce((sum, item) => sum + item.count, 0) / metrics.tickets.length * 465 : 0; return <circle key={s.status} cx="120" cy="105" r="74" fill="none" stroke={colors[i]} strokeWidth="24" strokeDasharray={`${length} ${465 - length}`} strokeDashoffset={-offset} transform="rotate(-90 120 105)"><title>{`${labels[i]}: ${s.count}`}</title></circle>; })}
+            <text x="120" y="104" textAnchor="middle" fill="white" fontSize="28" fontWeight="600">{number(metrics.tickets.length)}</text><text x="120" y="125" textAnchor="middle" fill="#94a3b8" fontSize="12">ingressos</text>
+          </svg>
+          <ul className="space-y-3 text-sm">{metrics.statuses.map((s, i) => <li key={s.status} className="flex items-center justify-between"><span className="text-slate-400"><span className="mr-2 inline-block size-2 rounded-full" style={{ background: colors[i] }} />{labels[i]}</span><strong className="tabular-nums text-white">{number(s.count)}</strong></li>)}</ul>
         </Card>
       </div>
-
-      {/* Main Table Section */}
-      <Card className="glass border-0 rounded-[2rem] overflow-hidden flex flex-col min-h-[500px]">
-        <div className="p-6 border-b border-white/5 flex flex-col gap-4 w-full">
-          {/* Row 1: Search, Selects and Status Filters */}
-          <div className="flex flex-col xl:flex-row items-center gap-4 w-full">
-            <div className="flex flex-col md:flex-row items-center gap-4 w-full xl:w-auto flex-1">
-              <div className="relative w-full md:w-64 shrink-0">
-                <Search className="w-4 h-4 absolute left-4 top-3.5 text-zinc-500" />
-                <Input 
-                  placeholder="Buscar por e-mail..." 
-                  value={searchEmail}
-                  onChange={(e) => setSearchEmail(e.target.value)}
-                  className="pl-11 bg-black/40 border-white/10 text-white rounded-xl h-11 w-full"
-                />
-              </div>
-              
-              <Select 
-                value={filterEvent === "" ? "all" : filterEvent} 
-                onValueChange={(val) => setFilterEvent(val === "all" || !val ? "" : val)}
-              >
-                <SelectTrigger className="flex-1 !h-11 min-w-[200px] rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-primary/50 shadow-none">
-                  <SelectValue placeholder="Todos os Eventos">
-                    {filterEvent ? events.find(e => String(e.id) === String(filterEvent))?.title || "Todos os Eventos" : "Todos os Eventos"}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent className="bg-[#18181b] border border-white/10 text-white rounded-xl shadow-2xl">
-                  <SelectItem value="all" className="focus:bg-white/10 focus:text-white cursor-pointer rounded-lg m-1 transition-colors">
-                    Todos os Eventos
-                  </SelectItem>
-                  {events.map(e => (
-                    <SelectItem key={e.id} value={String(e.id)} className="focus:bg-white/10 focus:text-white cursor-pointer rounded-lg m-1 transition-colors">
-                      {e.title}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              
-              <div className="relative w-full md:w-48 shrink-0">
-              <Calendar className="w-4 h-4 absolute left-4 top-3.5 text-zinc-500 pointer-events-none" />
-              <Input 
-                type="month"
-                value={filterMonth}
-                onChange={(e) => setFilterMonth(e.target.value)}
-                className="pl-11 bg-black/40 border-white/10 text-white rounded-xl h-11 w-full [color-scheme:dark] [&::-webkit-calendar-picker-indicator]:opacity-50 [&::-webkit-calendar-picker-indicator]:hover:opacity-100 [&::-webkit-calendar-picker-indicator]:cursor-pointer focus:ring-primary/50"
-              />
-            </div>
-          </div>
-
-            <div className="flex items-center gap-3 w-full xl:w-auto overflow-x-auto pb-2 xl:pb-0 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-              <button
-                type="button"
-                onClick={() => setFilterAvailable((v) => !v)}
-                className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl border text-sm font-medium transition-all duration-200 shrink-0 ${
-                  filterAvailable
-                    ? "bg-green-500/20 border-green-500/50 text-green-400 shadow-[0_0_16px_-4px_rgba(34,197,94,0.4)]"
-                    : "bg-black/40 border-white/10 text-zinc-400 hover:border-white/20 hover:text-zinc-300"
-                }`}
-              >
-                <Ticket className="w-4 h-4" />
-                Com ingressos disponíveis
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setFilterZeroQuota((v) => !v)}
-                className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl border text-sm font-medium transition-all duration-200 shrink-0 ${
-                  filterZeroQuota
-                    ? "bg-red-500/20 border-red-500/50 text-red-400 shadow-[0_0_16px_-4px_rgba(239,68,68,0.4)]"
-                    : "bg-black/40 border-white/10 text-zinc-400 hover:border-white/20 hover:text-zinc-300"
-                }`}
-              >
-                <XCircle className="w-4 h-4" />
-                0 Atribuídos
-              </button>
-            </div>
-          </div>
-
-          {/* Row 2: Action Buttons */}
-          <div className="flex flex-col sm:flex-row items-center justify-end gap-3 w-full">
-            <Button 
-              variant="outline"
-              onClick={exportToCsv}
-              className="h-11 px-4 rounded-xl border-white/10 bg-transparent hover:bg-white/10 text-zinc-300 hover:text-white font-medium shadow-none w-full sm:w-auto shrink-0"
-            >
-              <Download className="w-4 h-4 mr-2" />
-              Exportar
-            </Button>
-            
-            <Button 
-              onClick={() => setIsDialogOpen(true)}
-              className="h-11 px-6 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground font-semibold w-full sm:w-auto shrink-0 shadow-[0_0_20px_-5px_rgba(var(--primary),0.5)]"
-            >
-              <Plus className="w-4 h-4 mr-2" />
-              Nova Distribuição
-            </Button>
-          </div>
-          
-          <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-            <DialogContent className="glass border-white/10 rounded-3xl max-w-md p-8">
-              <DialogHeader>
-                <DialogTitle className="text-2xl text-white">Nova Cota</DialogTitle>
-                <DialogDescription className="text-zinc-400">
-                  Atribua uma cota de ingressos a um aluno de forma individual.
-                </DialogDescription>
-              </DialogHeader>
-              <form action={handleSubmit} className="space-y-4 pt-4">
-                {error && <Alert variant="destructive" className="bg-red-500/10 border-red-500/20 text-red-400"><AlertDescription>{error}</AlertDescription></Alert>}
-                
-                <div className="space-y-2">
-                  <Label htmlFor="event_id" className="text-zinc-300">Selecione o Evento</Label>
-                  <select 
-                    id="event_id" 
-                    name="event_id" 
-                    required 
-                    className="flex h-12 w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2 text-white focus:outline-none focus:ring-2 focus:ring-primary"
-                  >
-                    <option value="">-- Escolha um evento --</option>
-                    {events.map(e => <option key={e.id} value={e.id}>{e.title}</option>)}
-                  </select>
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="student_email" className="text-zinc-300">E-mail do Aluno</Label>
-                  <Input id="student_email" name="student_email" type="email" required placeholder="aluno@exemplo.com.br" className="h-12 bg-black/40 border-white/10 text-white rounded-xl px-4" />
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="total_quota" className="text-zinc-300">Quantidade de convites a adicionar</Label>
-                  <Input id="total_quota" name="total_quota" type="number" min={1} required defaultValue={3} className="h-12 bg-black/40 border-white/10 text-white rounded-xl px-4" />
-                </div>
-
-                <Button type="submit" className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground font-semibold mt-6" disabled={loading}>
-                  {loading ? "Distribuindo..." : "Criar Cota"}
-                </Button>
-              </form>
-            </DialogContent>
-          </Dialog>
-        </div>
-
-        <div className="overflow-x-auto flex-1">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-white/5 border-b border-white/5 text-zinc-400 uppercase text-xs tracking-wider">
-              <tr>
-                <th className="px-6 py-4 font-medium">Aluno</th>
-                <th className="px-6 py-4 font-medium">Evento</th>
-                <th className="px-6 py-4 font-medium">Cota</th>
-                <th className="px-6 py-4 font-medium text-right">Data de Criação</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5">
-              {filteredAllocations.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="px-6 py-16 text-center text-zinc-500">
-                    <div className="flex flex-col items-center justify-center">
-                      <Filter className="w-12 h-12 opacity-20 mb-4" />
-                      <p>Nenhuma cota encontrada com esses filtros.</p>
-                    </div>
-                  </td>
-                </tr>
-              )}
-              {filteredAllocations.map((alloc) => (
-                <tr key={alloc.id} className="hover:bg-white/5 transition-colors group">
-                  <td className="px-6 py-4 font-medium text-white">{alloc.student_email}</td>
-                  <td className="px-6 py-4 text-zinc-400 group-hover:text-zinc-300">{alloc.events?.title || "N/A"}</td>
-                  <td className="px-6 py-4">
-                    <span className="inline-flex items-center px-3 py-1 rounded-full bg-white/10 text-zinc-300 font-medium border border-white/5">
-                      <Ticket className="w-3.5 h-3.5 mr-1.5 text-primary" />
-                      {alloc.used_quota} / {alloc.total_quota}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 text-right text-zinc-500 group-hover:text-zinc-400">
-                    {new Date(alloc.created_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <Card className="rounded-2xl border-white/10 p-5 sm:p-6">
+        <div><h2 className="font-semibold text-white">Distribuição e presença por evento</h2><p className="mt-1 text-xs text-slate-400">Compare a capacidade do evento com as cotas distribuídas e os ingressos válidos. Entradas históricas permanecem contabilizadas.</p></div>
+        <div className="flex flex-wrap gap-4 text-xs text-slate-400"><span>■ Capacidade</span><span className="text-blue-400">■ Cotas</span><span className="text-violet-400">■ Válidos</span><span className="text-emerald-400">■ Check-ins</span></div>
+        <div className="max-h-[540px] space-y-7 overflow-y-auto pr-2">
+          {byEvent.map((e) => <div key={e.id}><div className="mb-2 flex items-center justify-between gap-4 text-sm"><Link href={`/admin/events/${e.id}`} className="truncate text-white hover:underline">{e.title}</Link><span className="shrink-0 text-xs text-slate-500">Capacidade: {number(e.capacity)}</span></div><svg role="img" aria-label={`${e.title}: ${e.allocated} cotas, ${e.issued} válidos, ${e.checked} check-ins`} viewBox="0 0 760 66" className="w-full"><rect width={e.capacity / maxEvent * 700} height="62" rx="5" fill="#243047" />{[{ value: e.allocated, color: '#60a5fa', y: 3 }, { value: e.issued, color: '#a78bfa', y: 23 }, { value: e.checked, color: '#34d399', y: 43 }].map((bar) => <g key={bar.y}><rect y={bar.y} width={bar.value / maxEvent * 700} height="16" rx="3" fill={bar.color} /><text x={bar.value / maxEvent * 700 + 7} y={bar.y + 12} fill="#e2e8f0" fontSize="12">{number(bar.value)}</text></g>)}</svg></div>)}
         </div>
       </Card>
     </div>
